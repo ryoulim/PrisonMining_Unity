@@ -74,6 +74,9 @@ prompts_history.md
 prompts_history2.md
 Packages.zip
 
+# Markdown files
+*.md
+
 # Claude Code development tools
 .claude/
 .mcp.json

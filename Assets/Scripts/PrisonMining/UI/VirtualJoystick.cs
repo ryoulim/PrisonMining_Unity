@@ -49,18 +49,6 @@ namespace PrisonMining.UI
             // 터치 시작 시 실제 화면 터치 위치를 게임/에디터 해상도 스케일에 구애받지 않는 안전한 로컬 좌표로 변환
             if (RectTransformUtility.ScreenPointToLocalPointInRectangle(rootRect, eventData.position, eventData.pressEventCamera, out Vector2 localPos))
             {
-                // UI가 화면 모서리를 벗어나지 않도록 부모 Rect 공간 기준으로 위치 강제 제한(Clamping)
-                float halfWidth = visualBackground.rect.width / 2f;
-                float halfHeight = visualBackground.rect.height / 2f;
-
-                float minX = rootRect.rect.xMin + halfWidth;
-                float maxX = rootRect.rect.xMax - halfWidth;
-                float minY = rootRect.rect.yMin + halfHeight;
-                float maxY = rootRect.rect.yMax - halfHeight;
-
-                localPos.x = Mathf.Clamp(localPos.x, minX, maxX);
-                localPos.y = Mathf.Clamp(localPos.y, minY, maxY);
-
                 visualBackground.anchoredPosition = localPos;
             }
 

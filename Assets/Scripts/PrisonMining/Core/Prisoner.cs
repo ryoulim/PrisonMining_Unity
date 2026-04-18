@@ -8,6 +8,7 @@ namespace PrisonMining.Core
     /// <summary>
     /// 죄수 개별의 상태와 이동(대기열/경로순회), 애니메이션을 담당합니다.
     /// </summary>
+    [RequireComponent(typeof(Rigidbody))]
     public class Prisoner : MonoBehaviour
     {
         public enum State { Spawning, InQueue, MovingToPrison, InJail }
@@ -32,7 +33,8 @@ namespace PrisonMining.Core
         [Tooltip("수갑 등장 스케일 애니메이션 시간 (초)")]
         [SerializeField] private float _handcuffAppearDuration = 0.35f;
 
-        private Animator _animator;
+        private Animator  _animator;
+        private Rigidbody _rb;
 
         private Vector3   _targetPosition;
         private Vector3[] _pathPositions;          // Transform[] 대신 Vector3[] 사용
@@ -42,14 +44,12 @@ namespace PrisonMining.Core
 
         private void Awake()
         {
-            // Update에서 transform.position으로 직접 이동하므로
-            // Kinematic + Interpolation None 설정 (Interpolate 모드가 켜져 있으면
-            // 렌더링이 FixedUpdate 물리 스텝 기준으로 보간되어 끊겨 보임)
-            var rb = GetComponent<Rigidbody>();
-            if (rb != null)
+            // FixedUpdate에서 Rigidbody.MovePosition으로 이동 → Interpolate 권장
+            _rb = GetComponent<Rigidbody>();
+            if (_rb != null)
             {
-                rb.isKinematic  = true;
-                rb.interpolation = RigidbodyInterpolation.None;
+                _rb.isKinematic   = true;
+                _rb.interpolation = RigidbodyInterpolation.Interpolate;
             }
         }
 
@@ -93,7 +93,7 @@ namespace PrisonMining.Core
             return Vector3.Distance(cur, tgt) <= 0.1f;
         }
 
-        private void Update()
+        private void FixedUpdate()
         {
             if (currentState == State.InJail) return;
             MoveTowardsTarget();
@@ -101,11 +101,11 @@ namespace PrisonMining.Core
 
         private void MoveTowardsTarget()
         {
-            Vector3 cur = transform.position; cur.y = 0f;
-            Vector3 tgt = _targetPosition;    tgt.y = 0f;
+            Vector3 cur = _rb.position;    cur.y = 0f;
+            Vector3 tgt = _targetPosition; tgt.y = 0f;
             float dist  = Vector3.Distance(cur, tgt);
 
-            // 목표 도달 시 다음 웨이포인트로 전환하고 같은 프레임에서 이동 재개
+            // 목표 도달 시 다음 웨이포인트로 전환하고 같은 스텝에서 이동 재개
             if (dist <= 0.05f)
             {
                 if (currentState == State.MovingToPrison && _pathPositions != null)
@@ -135,14 +135,17 @@ namespace PrisonMining.Core
             if (dist > 0f)
             {
                 Vector3 dir  = (tgt - cur).normalized;
-                float   step = Mathf.Min(walkSpeed * Time.deltaTime, dist);
-                transform.position += dir * step;
+                float   step = Mathf.Min(walkSpeed * Time.fixedDeltaTime, dist);
+                _rb.MovePosition(_rb.position + dir * step);
 
                 if (dir != Vector3.zero)
-                    transform.rotation = Quaternion.Slerp(
-                        transform.rotation,
-                        Quaternion.LookRotation(dir),
-                        Time.deltaTime * rotationSpeed);
+                {
+                    Quaternion targetRot = Quaternion.LookRotation(dir);
+                    _rb.MoveRotation(Quaternion.Slerp(
+                        _rb.rotation,
+                        targetRot,
+                        Time.fixedDeltaTime * rotationSpeed));
+                }
             }
 
             UpdateAnimator();

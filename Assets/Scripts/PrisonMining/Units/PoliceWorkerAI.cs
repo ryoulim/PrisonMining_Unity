@@ -1,6 +1,8 @@
-using System.Collections;
+using System;
+using System.Threading;
 using UnityEngine;
 using DG.Tweening;
+using Cysharp.Threading.Tasks;
 using PrisonMining.Core;
 using PrisonMining.MapObjects;
 
@@ -88,7 +90,7 @@ namespace PrisonMining.Units
         private void Start()
         {
             _animator = GetComponentInChildren<Animator>();
-            StartCoroutine(BehaviorLoop());
+            BehaviorLoopAsync(this.GetCancellationTokenOnDestroy()).Forget();
         }
 
         private void FixedUpdate()
@@ -113,57 +115,66 @@ namespace PrisonMining.Units
         // 행동 루프
         // ─────────────────────────────────────────
 
-        private IEnumerator BehaviorLoop()
+        private async UniTaskVoid BehaviorLoopAsync(CancellationToken ct)
         {
-            while (true)
+            try
             {
-                switch (_state)
+                while (!ct.IsCancellationRequested)
                 {
-                    // ── 대기: 필드에 수갑이 생길 때까지 테이블 대기점에서 기다림 ──
-                    case State.Idle:
-                        yield return new WaitForSeconds(handcuffField != null ? handcuffField.flyDuration : 0.3f);
-                        if (handcuffField != null
-                            && handcuffField.StackCount > 0
-                            && _handcuffCount < maxCarry)
+                    switch (_state)
+                    {
+                        // ── 대기: 필드에 수갑이 생길 때까지 테이블 대기점에서 기다림 ──
+                        case State.Idle:
+                            await UniTask.Delay(
+                                TimeSpan.FromSeconds(handcuffField != null ? handcuffField.flyDuration : 0.3f),
+                                cancellationToken: ct);
+                            if (handcuffField != null
+                                && handcuffField.StackCount > 0
+                                && _handcuffCount < maxCarry)
+                            {
+                                SetState(State.WalkingToField);
+                            }
+                            break;
+
+                        // ── 필드로 이동 ──
+                        case State.WalkingToField:
                         {
-                            SetState(State.WalkingToField);
+                            Vector3 dest = fieldWaitPoint != null
+                                ? fieldWaitPoint.position
+                                : handcuffField.transform.position;
+                            await WalkToAsync(dest, ct);
+                            SetState(State.PickingUp);
+                            break;
                         }
-                        break;
 
-                    // ── 필드로 이동 ──
-                    case State.WalkingToField:
-                    {
-                        Vector3 dest = fieldWaitPoint != null
-                            ? fieldWaitPoint.position
-                            : handcuffField.transform.position;
-                        yield return WalkTo(dest);
-                        SetState(State.PickingUp);
-                        break;
+                        // ── 수갑 수거 ──
+                        case State.PickingUp:
+                            await PickupRoutineAsync(ct);
+                            SetState(_handcuffCount > 0 ? State.WalkingToTable : State.Idle);
+                            break;
+
+                        // ── 테이블로 이동 ──
+                        case State.WalkingToTable:
+                        {
+                            Vector3 dest = tableWaitPoint != null
+                                ? tableWaitPoint.position
+                                : tableHandcuffStack.transform.position;
+                            await WalkToAsync(dest, ct);
+                            SetState(State.Delivering);
+                            break;
+                        }
+
+                        // ── 납품 ──
+                        case State.Delivering:
+                            await DeliverRoutineAsync(ct);
+                            SetState(State.Idle);
+                            break;
                     }
-
-                    // ── 수갑 수거 ──
-                    case State.PickingUp:
-                        yield return PickupRoutine();
-                        SetState(_handcuffCount > 0 ? State.WalkingToTable : State.Idle);
-                        break;
-
-                    // ── 테이블로 이동 ──
-                    case State.WalkingToTable:
-                    {
-                        Vector3 dest = tableWaitPoint != null
-                            ? tableWaitPoint.position
-                            : tableHandcuffStack.transform.position;
-                        yield return WalkTo(dest);
-                        SetState(State.Delivering);
-                        break;
-                    }
-
-                    // ── 납품 ──
-                    case State.Delivering:
-                        yield return DeliverRoutine();
-                        SetState(State.Idle);
-                        break;
                 }
+            }
+            catch (OperationCanceledException)
+            {
+                // 오브젝트 파괴에 의한 정상 취소
             }
         }
 
@@ -171,7 +182,7 @@ namespace PrisonMining.Units
         // 수거 / 납품 루틴
         // ─────────────────────────────────────────
 
-        private IEnumerator PickupRoutine()
+        private async UniTask PickupRoutineAsync(CancellationToken ct)
         {
             while (_handcuffCount < maxCarry
                    && handcuffField != null
@@ -189,13 +200,15 @@ namespace PrisonMining.Units
 
                 if (!moved) break;
 
-                yield return new WaitUntil(() => done);
+                await UniTask.WaitUntil(() => done, cancellationToken: ct);
                 if (handcuffField != null)
-                    yield return new WaitForSeconds(handcuffField.GetScaledDuration(handcuffField.flyDuration));
+                    await UniTask.Delay(
+                        TimeSpan.FromSeconds(handcuffField.GetScaledDuration(handcuffField.flyDuration)),
+                        cancellationToken: ct);
             }
         }
 
-        private IEnumerator DeliverRoutine()
+        private async UniTask DeliverRoutineAsync(CancellationToken ct)
         {
             while (_handcuffCount > 0
                    && handcuffDisplay != null
@@ -213,9 +226,11 @@ namespace PrisonMining.Units
 
                 if (!moved) break;
 
-                yield return new WaitUntil(() => done);
+                await UniTask.WaitUntil(() => done, cancellationToken: ct);
                 if (handcuffDisplay != null)
-                    yield return new WaitForSeconds(handcuffDisplay.GetScaledDuration(handcuffDisplay.flyDuration));
+                    await UniTask.Delay(
+                        TimeSpan.FromSeconds(handcuffDisplay.GetScaledDuration(handcuffDisplay.flyDuration)),
+                        cancellationToken: ct);
             }
 
             _handcuffCount = 0; // 안전 초기화
@@ -225,17 +240,22 @@ namespace PrisonMining.Units
         // 이동
         // ─────────────────────────────────────────
 
-        private IEnumerator WalkTo(Vector3 destination)
+        private async UniTask WalkToAsync(Vector3 destination, CancellationToken ct)
         {
             _moveTarget = destination;
             _isWalking  = true;
             SetAnimMoving(true);
 
-            yield return new WaitUntil(() => HorizontalDist(destination) <= arriveDistance);
-
-            _isWalking  = false;
-            _moveTarget = null;
-            SetAnimMoving(false);
+            try
+            {
+                await UniTask.WaitUntil(() => HorizontalDist(destination) <= arriveDistance, cancellationToken: ct);
+            }
+            finally
+            {
+                _isWalking  = false;
+                _moveTarget = null;
+                SetAnimMoving(false);
+            }
         }
 
         private void PhysicsMove(Vector3 target)

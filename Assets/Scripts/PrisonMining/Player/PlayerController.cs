@@ -1,5 +1,6 @@
 using System.Collections.Generic;
 using UnityEngine;
+using Unity.Netcode;
 using PrisonMining.Core;
 using PrisonMining.UI;
 using PrisonMining.MapObjects;
@@ -7,55 +8,106 @@ using PlayerNS = PrisonMining.Player;
 
 namespace PrisonMining
 {
+    /// <summary>
+    /// 플레이어 캐릭터 컨트롤러 (NGO).
+    ///
+    /// [학습 포인트 — NetworkBehaviour 패턴]
+    /// ─ MonoBehaviour → NetworkBehaviour 로 바꾸면 이 오브젝트는 네트워크 복제 대상이 됩니다.
+    ///   (반드시 프리팹에 NetworkObject 컴포넌트도 함께 붙어야 스폰 가능)
+    ///
+    /// ─ IsOwner  : "이 클라이언트가 이 오브젝트의 주인인가?"
+    ///              PlayerObject로 스폰된 객체는 접속한 그 클라이언트가 Owner.
+    ///              입력 읽기, 카메라 설정 등은 IsOwner 에서만 수행.
+    ///
+    /// ─ IsServer : "이 코드가 서버(Host 포함)에서 돌고 있는가?"
+    ///              월드 상호작용 권위(예: 바위 채굴 판정)는 IsServer 에서만.
+    ///
+    /// ─ 이동 방식: 이 프로젝트는 ClientNetworkTransform + Owner 입력 방식을 씁니다.
+    ///    Owner 클라이언트가 자기 캐릭터를 로컬 물리로 움직이고,
+    ///    NetworkTransform이 그 위치/회전을 다른 클라이언트들에게 복제.
+    ///    (간단하지만 치팅에 약함 — 실제 프로덕션이면 서버 권위 이동 고려)
+    /// </summary>
     [RequireComponent(typeof(Rigidbody))]
     [RequireComponent(typeof(PlayerNS.PlayerToolController))]
-    public class PlayerController : MonoBehaviour
+    public class PlayerController : NetworkBehaviour
     {
-        /// <summary>GameManager.Player 브리지를 통한 접근. 기존 호출부 변경 불필요.</summary>
+        /// <summary>
+        /// [호환용] 로컬 오너의 PlayerController 반환.
+        /// 내부적으로 GameManager.Player 와 동일.
+        /// </summary>
         public static PlayerController Instance => GameManager.Player;
 
         public float moveSpeed = 5f;
-        private Rigidbody rb;
 
+        [Header("Mining")]
+        [SerializeField] private FloatingMaxText _maxNotifier;
+
+        private Rigidbody rb;
         private PlayerNS.PlayerInventory _inventory;
         private Animator animator;
         private PlayerNS.PlayerToolController _toolController;
         private bool isMining = false;
 
-        [Header("Mining")]
-        [SerializeField] private FloatingMaxText _maxNotifier;
-
         private float _continuousHitTimer = 0f;
         private readonly List<RockNode> _targetBuffer = new();
+
+        // ─────────────────────────────────────────
+        // 라이프사이클
+        // ─────────────────────────────────────────
 
         private void Awake()
         {
             rb = GetComponent<Rigidbody>();
             rb.constraints = RigidbodyConstraints.FreezeRotationX | RigidbodyConstraints.FreezeRotationZ;
+
+            _inventory      = GetComponent<PlayerNS.PlayerInventory>();
+            _toolController = GetComponent<PlayerNS.PlayerToolController>();
+            animator        = GetComponentInChildren<Animator>();
         }
 
-        private void Start()
+        public override void OnNetworkSpawn()
         {
-            animator = GetComponentInChildren<Animator>();
-            _inventory = PlayerNS.PlayerInventory.Instance;
-            _toolController = GetComponent<PlayerNS.PlayerToolController>();
-
-            if (animator != null)
+            // 리모트 플레이어의 Rigidbody는 NetworkTransform이 위치를 가로채기 때문에
+            // 물리 시뮬레이션을 끄는 게 충돌/지연 면에서 안전.
+            if (!IsOwner && rb != null)
             {
-                var receiver = animator.gameObject.GetComponent<AnimationEventReceiver>();
-                if (receiver == null) receiver = animator.gameObject.AddComponent<AnimationEventReceiver>();
-                receiver.playerController = this;
+                rb.isKinematic = true;
+            }
+
+            // 카메라/조이스틱/UI는 자기 캐릭터에만 바인딩
+            if (IsOwner)
+            {
+                GameManager.Instance?.RegisterLocalPlayer(this);
+
+                if (animator != null)
+                {
+                    var receiver = animator.gameObject.GetComponent<AnimationEventReceiver>();
+                    if (receiver == null) receiver = animator.gameObject.AddComponent<AnimationEventReceiver>();
+                    receiver.playerController = this;
+                }
             }
         }
 
+        public override void OnNetworkDespawn()
+        {
+            if (IsOwner)
+                GameManager.Instance?.UnregisterLocalPlayer(this);
+        }
+
+        // ─────────────────────────────────────────
+        // 입력 (오직 Owner만 수행)
+        // ─────────────────────────────────────────
+
         private void Update()
         {
+            if (!IsOwner) return;
+
             var tool = _toolController?.CurrentTool;
             if (tool == null) return;
 
             tool.GetRocksInRange(_targetBuffer, transform.position);
             bool canMine = _targetBuffer.Count > 0;
-            
+
             if (canMine != isMining)
             {
                 isMining = canMine;
@@ -83,11 +135,17 @@ namespace PrisonMining
 
         private void FixedUpdate()
         {
+            // Owner만 자기 캐릭터를 물리 이동. 다른 클라는 NetworkTransform이 위치만 복제.
+            if (!IsOwner) return;
+
             float horizontal = VirtualJoystick.Instance ? VirtualJoystick.Instance.Horizontal : Input.GetAxis("Horizontal");
             float vertical   = VirtualJoystick.Instance ? VirtualJoystick.Instance.Vertical   : Input.GetAxis("Vertical");
 
-            Vector3 camForward = Camera.main.transform.forward; camForward.y = 0; camForward.Normalize();
-            Vector3 camRight   = Camera.main.transform.right;   camRight.y   = 0; camRight.Normalize();
+            var cam = Camera.main;
+            if (cam == null) return;
+
+            Vector3 camForward = cam.transform.forward; camForward.y = 0; camForward.Normalize();
+            Vector3 camRight   = cam.transform.right;   camRight.y   = 0; camRight.Normalize();
 
             Vector3 moveDirection = camForward * vertical + camRight * horizontal;
             if (moveDirection.sqrMagnitude > 1f) moveDirection.Normalize();
@@ -117,6 +175,8 @@ namespace PrisonMining
         // ── Animation Event: 타격 판정 프레임 ──
         public void MineHit()
         {
+            if (!IsOwner) return;
+
             var tool = _toolController?.CurrentTool;
             if (tool == null || tool.continuousHit)
                 return;
@@ -129,6 +189,12 @@ namespace PrisonMining
         // 내부 유틸리티
         // ─────────────────────────────────────────
 
+        /// <summary>
+        /// 바위 채굴.
+        /// Owner 클라이언트에서 로컬 판정 후 RockNode.TakeDamage()를 호출하면
+        /// RockNode 쪽에서 IsServer 가드로 서버에서만 실제 파괴를 수행합니다.
+        /// (자세한 건 RockNode.cs 참고)
+        /// </summary>
         private void ApplyHit(List<RockNode> targets)
         {
             if (targets.Count == 0) return;

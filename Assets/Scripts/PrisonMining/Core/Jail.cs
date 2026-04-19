@@ -2,6 +2,7 @@ using System;
 using System.Collections;
 using System.Collections.Generic;
 using UnityEngine;
+using Unity.Netcode;
 using TMPro;
 using DG.Tweening;
 using PrisonMining;
@@ -9,19 +10,17 @@ using PrisonMining;
 namespace PrisonMining.Core
 {
     /// <summary>
-    /// 감옥 루트 오브젝트에 붙이는 관리 컴포넌트.
+    /// 감옥 루트 오브젝트에 붙이는 관리 컴포넌트 (네트워크 공유).
     ///
-    /// 기능:
-    ///   1. 문 앞 TriggerProxy로 Prisoner 진입/이탈 감지 → JailDoor 제어
-    ///   2. PrisonManager.OnPrisonDataChanged 구독 → ScoreText(TMP) 갱신
-    ///   3. 수감 목표 달성 시 OnGameComplete 이벤트 발생
-    ///   4. 감옥 내부 슬롯 그리드 계산 → GetNextSlotPosition() 제공
-    ///
-    /// 씬 설정:
-    ///   - doorZone: 문 앞에 BoxCollider(isTrigger=true) + TriggerProxy 컴포넌트가 붙은 자식 GO 연결
-    ///   - Prisoner GO에 "Prisoner" 태그 지정 필요
+    /// [학습 포인트 — 물리 이벤트 + ClientRpc 연출]
+    /// ─ TriggerProxy의 OnTriggerEnter/Exit 는 Prisoner(NetworkTransform)가 서버에서
+    ///   돌고 있으므로 서버 인스턴스에서만 발화합니다. 따라서 _doorOccupancy 같은
+    ///   상태는 서버에서 관리하고, 문 애니메이션은 모든 클라에 보여야 하니 ClientRpc로
+    ///   열기/닫기 지시를 브로드캐스트합니다.
+    /// ─ 점수 텍스트(UpdateScoreDisplay)는 PrisonManager.OnPrisonDataChanged 이벤트를
+    ///   각 클라이언트가 로컬로 받아서 갱신하므로 별도 RPC가 필요 없습니다.
     /// </summary>
-    public class Jail : MonoBehaviour
+    public class Jail : NetworkBehaviour
     {
         /// <summary>GameManager.TheJail 브리지를 통한 접근. 기존 호출부 변경 불필요.</summary>
         public static Jail Instance => GameManager.TheJail;
@@ -50,26 +49,19 @@ namespace PrisonMining.Core
         [SerializeField] private float _cameraMoveDuration = 0.8f;
 
         [Header("확장 - 비활성화 오브젝트")]
-        [Tooltip("스케일 아웃 후 비활성화할 감옥 하위 오브젝트 목록")]
         [SerializeField] private GameObject[] _objectsToDeactivate;
-        [Tooltip("비활성화 스케일 애니메이션 1회 시간 (초)")]
         [SerializeField] private float _deactivateDuration = 0.35f;
 
         [Header("확장 - 활성화 오브젝트")]
-        [Tooltip("활성화 후 스케일 인할 감옥 하위 오브젝트 목록")]
         [SerializeField] private GameObject[] _objectsToActivate;
-        [Tooltip("활성화 스케일 애니메이션 1회 시간 (초)")]
         [SerializeField] private float _activateDuration = 0.4f;
 
         [Header("슬롯 그리드")]
-        [Tooltip("감옥 내부 슬롯 영역 중심 (로컬 좌표)")]
         public Vector3 slotAreaCenter = Vector3.zero;
-        [Tooltip("슬롯 영역 크기 (X=폭, Z=깊이)")]
         public Vector3 slotAreaSize   = new Vector3(6f, 0f, 5f);
-        [Tooltip("죄수 간 간격")]
         public float   slotSpacing    = 1.2f;
 
-        /// <summary>수감 목표 달성 시 발생하는 게임 종료 이벤트.</summary>
+        /// <summary>수감 목표 달성 시 발생하는 게임 종료 이벤트. 서버에서만 발화.</summary>
         public event Action OnGameComplete;
 
         private int      _doorOccupancy;
@@ -82,12 +74,13 @@ namespace PrisonMining.Core
         // Unity 생명주기
         // ─────────────────────────────────────────
 
-        private void Start()
+        public override void OnNetworkSpawn()
         {
             BuildSlotGrid();
             UpdateScoreDisplay();
 
-            if (doorZone != null)
+            // 트리거 이벤트는 서버에서만 구독 (서버 물리만 돌림)
+            if (IsServer && doorZone != null)
             {
                 doorZone.OnEnter += HandleDoorEnter;
                 doorZone.OnExit  += HandleDoorExit;
@@ -97,9 +90,9 @@ namespace PrisonMining.Core
                 PrisonManager.Instance.OnPrisonDataChanged += OnPrisonDataChanged;
         }
 
-        private void OnDestroy()
+        public override void OnNetworkDespawn()
         {
-            if (doorZone != null)
+            if (IsServer && doorZone != null)
             {
                 doorZone.OnEnter -= HandleDoorEnter;
                 doorZone.OnExit  -= HandleDoorExit;
@@ -110,7 +103,7 @@ namespace PrisonMining.Core
         }
 
         // ─────────────────────────────────────────
-        // 슬롯 그리드
+        // 슬롯 그리드 (서버 권위 인덱스)
         // ─────────────────────────────────────────
 
         private void BuildSlotGrid()
@@ -132,10 +125,7 @@ namespace PrisonMining.Core
                         startZ + r * slotSpacing));
         }
 
-        /// <summary>
-        /// 다음 빈 슬롯의 월드 좌표를 반환합니다.
-        /// PrisonerReception이 죄수를 방류할 때 최종 웨이포인트로 사용합니다.
-        /// </summary>
+        /// <summary>서버에서만 의미 있음. 다음 빈 슬롯 월드 좌표.</summary>
         public Vector3 GetNextSlotPosition()
         {
             if (_slotPositions.Count == 0) BuildSlotGrid();
@@ -144,7 +134,7 @@ namespace PrisonMining.Core
         }
 
         // ─────────────────────────────────────────
-        // 문 트리거
+        // 문 트리거 — 서버에서만 동작
         // ─────────────────────────────────────────
 
         private void HandleDoorEnter(Collider other)
@@ -152,7 +142,7 @@ namespace PrisonMining.Core
             if (!other.CompareTag("Prisoner")) return;
             _doorOccupancy++;
             if (_closeCoroutine != null) StopCoroutine(_closeCoroutine);
-            door?.OpenDoor();
+            OpenDoorClientRpc();
         }
 
         private void HandleDoorExit(Collider other)
@@ -166,8 +156,11 @@ namespace PrisonMining.Core
         private IEnumerator DelayedClose()
         {
             yield return new WaitForSeconds(doorCloseDelay);
-            door?.CloseDoor();
+            CloseDoorClientRpc();
         }
+
+        [ClientRpc] private void OpenDoorClientRpc()  => door?.OpenDoor();
+        [ClientRpc] private void CloseDoorClientRpc() => door?.CloseDoor();
 
         // ─────────────────────────────────────────
         // 점수 / 게임 종료
@@ -176,15 +169,19 @@ namespace PrisonMining.Core
         private void OnPrisonDataChanged()
         {
             UpdateScoreDisplay();
+
+            // 목표 달성 판정은 서버에서만 신뢰할 수 있음
+            if (!IsServer) return;
             if (PrisonManager.Instance != null
                 && PrisonManager.Instance.CapturedPrisoners >= targetCount)
             {
                 OnGameComplete?.Invoke();
-                ShowUpgradeZone();
+                ShowUpgradeZoneClientRpc();
             }
         }
 
-        private void ShowUpgradeZone()
+        [ClientRpc]
+        private void ShowUpgradeZoneClientRpc()
         {
             if (_upgradeZoneUI != null)
             {
@@ -195,17 +192,24 @@ namespace PrisonMining.Core
                     .DOScale(originalScale, 0.4f)
                     .SetEase(Ease.OutBack);
             }
-            else
+            else if (IsServer)
             {
-                GameManager.Instance?.GameOver();   // upgradeZoneUI 미설정 시 fallback
+                GameManager.Instance?.GameOver();   // fallback
             }
         }
 
         /// <summary>
         /// Canvas_Zone(Prioner)의 PurchaseZone.onPurchaseComplete 에 연결하세요.
-        /// 카메라 이동 → 지정 오브젝트 비활성화 → 지정 오브젝트 활성화 → 0.5초 대기 → 게임 종료
+        /// PurchaseZone은 이미 서버 권위로 작동하므로 이 메서드도 서버에서만 호출됩니다.
         /// </summary>
         public void StartExpansion()
+        {
+            if (!IsServer) return;
+            ExpansionSequenceClientRpc();
+        }
+
+        [ClientRpc]
+        private void ExpansionSequenceClientRpc()
         {
             StartCoroutine(ExpansionSequence());
         }
@@ -221,7 +225,6 @@ namespace PrisonMining.Core
 
                 if (_cameraLookAt != null)
                 {
-                    // CameraFollow와 동일한 수식: 각도 고정, XZ 위치만 이동
                     float heightDif      = cam.transform.position.y - _cameraLookAt.position.y;
                     float requiredDist   = heightDif / -cam.transform.forward.y;
                     Vector3 targetPos    = _cameraLookAt.position - cam.transform.forward * requiredDist;
@@ -232,7 +235,7 @@ namespace PrisonMining.Core
                 }
             }
 
-            // 2. 지정 오브젝트 스케일 아웃 → 비활성화 (동시 실행)
+            // 2. 지정 오브젝트 스케일 아웃 → 비활성화
             if (_objectsToDeactivate != null)
             {
                 foreach (var obj in _objectsToDeactivate)
@@ -247,7 +250,7 @@ namespace PrisonMining.Core
                 yield return new WaitForSeconds(_deactivateDuration + 0.05f);
             }
 
-            // 3. 지정 오브젝트 활성화 → 스케일 인 (동시 실행)
+            // 3. 지정 오브젝트 활성화 → 스케일 인
             if (_objectsToActivate != null)
             {
                 foreach (var obj in _objectsToActivate)
@@ -262,9 +265,9 @@ namespace PrisonMining.Core
                 yield return new WaitForSeconds(_activateDuration + 0.05f);
             }
 
-            // 4. 0.5초 대기 후 게임 종료
+            // 4. 0.5초 대기 후 게임 종료 (서버에서만)
             yield return new WaitForSeconds(0.5f);
-            GameManager.Instance?.GameOver();
+            if (IsServer) GameManager.Instance?.GameOver();
         }
 
         private void UpdateScoreDisplay()
@@ -278,7 +281,6 @@ namespace PrisonMining.Core
 #if UNITY_EDITOR
         private void OnDrawGizmosSelected()
         {
-            // 슬롯 그리드 시각화
             Vector3 worldCenter = transform.TransformPoint(slotAreaCenter);
             Gizmos.color = new Color(0f, 1f, 0f, 0.3f);
             Gizmos.DrawCube(worldCenter, new Vector3(slotAreaSize.x, 0.1f, slotAreaSize.z));

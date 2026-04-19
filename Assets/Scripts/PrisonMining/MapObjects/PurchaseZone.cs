@@ -3,6 +3,7 @@ using UnityEngine;
 using UnityEngine.Events;
 using PrisonMining.Player;
 using PrisonMining.Core;
+using PrisonMining.Network;
 using DG.Tweening;
 
 namespace PrisonMining.MapObjects
@@ -92,6 +93,8 @@ namespace PrisonMining.MapObjects
 
         private void Update()
         {
+            // [NGO] 구매 로직은 호스트(또는 싱글)에서만. 클라이언트는 트리거만 로컬로 반응.
+            if (!NetAuthority.IsServerOrOffline) return;
             if (!_playerInside || IsPurchased || purchaseCost <= 0) return;
 
             var moneyStack   = GetMoneyStack();

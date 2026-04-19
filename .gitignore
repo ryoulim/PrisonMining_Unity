@@ -76,6 +76,7 @@ Packages.zip
 
 # Markdown files
 *.md
+!NGO_NOTES.md
 
 # Claude Code development tools
 .claude/

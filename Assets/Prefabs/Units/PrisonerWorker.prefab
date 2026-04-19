@@ -532,6 +532,8 @@ GameObject:
   - component: {fileID: 6792357691730313337}
   - component: {fileID: 7835883664724750999}
   - component: {fileID: 385539361165854555}
+  - component: {fileID: 7654360179617340263}
+  - component: {fileID: 5338597388516392419}
   m_Layer: 0
   m_Name: PrisonerWorker
   m_TagString: Untagged
@@ -617,8 +619,7 @@ MonoBehaviour:
   m_Script: {fileID: 11500000, guid: 21ada921901a60841a85c6d4a314038a, type: 3}
   m_Name: 
   m_EditorClassIdentifier: 
-  toolPrefabs:
-  - {fileID: 2796693772041238256, guid: 1b9bbb0d2a6c00541be5fd15427f5247, type: 3}
+  tools: []
 --- !u!114 &385539361165854555
 MonoBehaviour:
   m_ObjectHideFlags: 0
@@ -637,10 +638,66 @@ MonoBehaviour:
   rowTolerance: 1.5
   forwardBias: 0.4
   searchInterval: 0.5
-  hitInterval: 1.5
+  activateDuration: 0.4
+  animationSpeed: 0.8
+  miningDamage: 2
   oreDestination: {fileID: 0}
   orePoolKey: Ore
   oreSpawnDuration: 0.3
+--- !u!114 &7654360179617340263
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 4439598225022994235}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: d5a57f767e5e46a458fc5d3c628d0cbb, type: 3}
+  m_Name: 
+  m_EditorClassIdentifier: 
+  GlobalObjectIdHash: 0
+  InScenePlacedSourceGlobalObjectIdHash: 0
+  AlwaysReplicateAsRoot: 0
+  SynchronizeTransform: 1
+  ActiveSceneSynchronization: 0
+  SceneMigrationSynchronization: 1
+  SpawnWithObservers: 1
+  DontDestroyWithOwner: 0
+  AutoObjectParentSync: 1
+  SyncOwnerTransformWhenParented: 1
+  AllowOwnerToParent: 0
+--- !u!114 &5338597388516392419
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 4439598225022994235}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: e96cb6065543e43c4a752faaa1468eb1, type: 3}
+  m_Name: 
+  m_EditorClassIdentifier: 
+  UseUnreliableDeltas: 0
+  SyncPositionX: 1
+  SyncPositionY: 1
+  SyncPositionZ: 1
+  SyncRotAngleX: 1
+  SyncRotAngleY: 1
+  SyncRotAngleZ: 1
+  SyncScaleX: 1
+  SyncScaleY: 1
+  SyncScaleZ: 1
+  PositionThreshold: 0.001
+  RotAngleThreshold: 0.01
+  ScaleThreshold: 0.01
+  UseQuaternionSynchronization: 0
+  UseQuaternionCompression: 0
+  UseHalfFloatPrecision: 0
+  InLocalSpace: 0
+  Interpolate: 1
+  SlerpPosition: 0
 --- !u!1 &4885727117106514567
 GameObject:
   m_ObjectHideFlags: 0

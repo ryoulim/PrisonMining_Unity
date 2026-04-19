@@ -74,10 +74,19 @@ namespace PrisonMining
                 rb.isKinematic = true;
             }
 
+            // 비-오너 플레이어 인스턴스에서는 "내 입력/UI" 관련 컴포넌트가 돌면 안 됨.
+            // 리모트 아바타에 IdleUIController, BackpackDisplay 등이 활성화되면
+            // 하나의 씬 UI를 여러 인스턴스가 동시에 건드려 충돌 발생.
+            if (!IsOwner)
+            {
+                DisableLocalOnlyComponents();
+            }
+
             // 카메라/조이스틱/UI는 자기 캐릭터에만 바인딩
             if (IsOwner)
             {
                 GameManager.Instance?.RegisterLocalPlayer(this);
+                RebindSceneUIRefs();
 
                 if (animator != null)
                 {
@@ -86,6 +95,45 @@ namespace PrisonMining
                     receiver.playerController = this;
                 }
             }
+        }
+
+        /// <summary>
+        /// Player 프리팹을 씬에서 추출할 때 scene 참조(_idleUI 등)가 끊어지므로
+        /// Owner 스폰 직후 씬에서 해당 오브젝트를 찾아 다시 연결합니다.
+        /// </summary>
+        private void RebindSceneUIRefs()
+        {
+            var idle = GetComponent<PrisonMining.UI.IdleUIController>();
+            if (idle != null)
+            {
+                // 씬의 TouchWait(IdleUI 루트) 탐색
+                var touchWait = GameObject.Find("UI/GameObject/TouchWait");
+                if (touchWait != null)
+                {
+                    var rt = touchWait.GetComponent<RectTransform>();
+                    if (rt != null) idle.SetIdleUI(rt);
+                }
+            }
+        }
+
+        /// <summary>
+        /// 리모트 플레이어 아바타에서 "로컬 전용" 컴포넌트를 비활성화.
+        /// 이 컴포넌트들은 씬의 공유 UI(조이스틱, IdleUI 등)를 직접 제어하므로
+        /// 여러 Player 인스턴스에서 동시에 돌면 상태가 꼬입니다.
+        /// </summary>
+        private void DisableLocalOnlyComponents()
+        {
+            // IdleUI는 씬의 공유 UI를 제어 → 비-오너에서 돌면 씬 UI를 끄고 켜기 충돌 발생 → 비활성화
+            var idle = GetComponent<PrisonMining.UI.IdleUIController>();
+            if (idle != null) idle.enabled = false;
+
+            // FloatingMaxText는 Owner 전용 알림 UI → 비활성화
+            var floating = GetComponent<PrisonMining.UI.FloatingMaxText>();
+            if (floating != null) floating.enabled = false;
+
+            // NOTE: BackpackDisplay는 각 플레이어의 등 위에 아이템을 시각화하므로
+            //       모든 클라이언트에서 모든 플레이어의 BackpackDisplay가 동작해야
+            //       상대 플레이어의 등짐이 보입니다. 비활성화하지 않음.
         }
 
         public override void OnNetworkDespawn()

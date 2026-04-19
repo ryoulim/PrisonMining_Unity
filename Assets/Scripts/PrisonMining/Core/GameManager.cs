@@ -119,6 +119,14 @@ namespace PrisonMining.Core
         {
             _localPlayer    = player;
             _localInventory = player != null ? player.GetComponent<PlayerInventory>() : null;
+
+            // 씬 CameraFollow에 로컬 플레이어 연결 (씬 Player가 사라져서 끊어진 참조 복원)
+            var cam = Camera.main;
+            if (cam != null)
+            {
+                var follow = cam.GetComponent<CameraFollow>();
+                if (follow != null && player != null) follow.target = player.transform;
+            }
         }
 
         public void UnregisterLocalPlayer(PlayerController player)
@@ -126,6 +134,13 @@ namespace PrisonMining.Core
             if (_localPlayer == player)    _localPlayer    = null;
             if (_localInventory != null && _localInventory.gameObject == player.gameObject)
                 _localInventory = null;
+
+            var cam = Camera.main;
+            if (cam != null)
+            {
+                var follow = cam.GetComponent<CameraFollow>();
+                if (follow != null && follow.target == player?.transform) follow.target = null;
+            }
         }
 
         // ──────────────────────────────────────────────────────────────────────

@@ -241,7 +241,7 @@ GameObject:
   - component: {fileID: 2039194681217416343}
   - component: {fileID: 3189943595802707892}
   - component: {fileID: 6379847920831904419}
-  - component: {fileID: 6438553987738164677}
+  - component: {fileID: 4856068115407261541}
   m_Layer: 0
   m_Name: Player_Networked
   m_TagString: Player
@@ -442,7 +442,7 @@ MonoBehaviour:
   m_Script: {fileID: 11500000, guid: d5a57f767e5e46a458fc5d3c628d0cbb, type: 3}
   m_Name: 
   m_EditorClassIdentifier: 
-  GlobalObjectIdHash: 2683215945
+  GlobalObjectIdHash: 3909912733
   InScenePlacedSourceGlobalObjectIdHash: 0
   AlwaysReplicateAsRoot: 0
   SynchronizeTransform: 1
@@ -453,7 +453,7 @@ MonoBehaviour:
   AutoObjectParentSync: 1
   SyncOwnerTransformWhenParented: 1
   AllowOwnerToParent: 0
---- !u!114 &6438553987738164677
+--- !u!114 &4856068115407261541
 MonoBehaviour:
   m_ObjectHideFlags: 0
   m_CorrespondingSourceObject: {fileID: 0}
@@ -462,7 +462,7 @@ MonoBehaviour:
   m_GameObject: {fileID: 7040286230156215629}
   m_Enabled: 1
   m_EditorHideFlags: 0
-  m_Script: {fileID: 11500000, guid: e96cb6065543e43c4a752faaa1468eb1, type: 3}
+  m_Script: {fileID: 11500000, guid: 9d7193e5f2e4a8e49a9d2fa6ef457026, type: 3}
   m_Name: 
   m_EditorClassIdentifier: 
   UseUnreliableDeltas: 0
@@ -993,6 +993,9 @@ PrefabInstance:
     - targetCorrespondingSourceObject: {fileID: 4170124854279549644, guid: b6c82782fd7642e40b440641a412c084, type: 3}
       insertIndex: -1
       addedObject: {fileID: 4635101846112608532}
+    - targetCorrespondingSourceObject: {fileID: 4170124854279549644, guid: b6c82782fd7642e40b440641a412c084, type: 3}
+      insertIndex: -1
+      addedObject: {fileID: 7623130404758229244}
   m_SourcePrefab: {fileID: 100100000, guid: b6c82782fd7642e40b440641a412c084, type: 3}
 --- !u!4 &167854684678078729 stripped
 Transform:
@@ -1061,6 +1064,20 @@ MonoBehaviour:
   - m_Rig: {fileID: 3690216374627077871}
     m_Active: 1
   m_Effectors: []
+--- !u!114 &7623130404758229244
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 3295237988591572705}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 499ccbe62b0a81c4d8d581c0aeee9475, type: 3}
+  m_Name: 
+  m_EditorClassIdentifier: 
+  TransitionStateInfoList: []
+  m_Animator: {fileID: 7593528479650151161}
 --- !u!4 &3787175907683160627 stripped
 Transform:
   m_CorrespondingSourceObject: {fileID: 2371861416037381662, guid: b6c82782fd7642e40b440641a412c084, type: 3}

@@ -29,11 +29,27 @@ namespace PrisonMining.UI
 
         private void Start()
         {
-            if (_idleUI != null)
-            {
-                _idleUI.localScale = Vector3.zero;
-                _idleUI.gameObject.SetActive(false);
-            }
+            HideImmediately();
+        }
+
+        /// <summary>
+        /// 네트워크 환경에서 로컬 오너 플레이어가 스폰된 뒤 씬의 IdleUI를 연결할 때 호출.
+        /// 프리팹 인스턴스의 serialized field가 씬 참조를 유지하지 못해 null인 경우 사용.
+        /// </summary>
+        public void SetIdleUI(RectTransform idleUI)
+        {
+            _idleUI = idleUI;
+            HideImmediately();
+        }
+
+        private void HideImmediately()
+        {
+            if (_idleUI == null) return;
+            _idleUI.DOKill();
+            _idleUI.localScale = Vector3.zero;
+            _idleUI.gameObject.SetActive(false);
+            _isIdleUIVisible = false;
+            _idleTimer = 0f;
         }
 
         private void Update()

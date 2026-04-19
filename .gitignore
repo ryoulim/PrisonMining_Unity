@@ -77,6 +77,8 @@ Packages.zip
 # Markdown files
 *.md
 !NGO_NOTES.md
+!PARRELSYNC_TEST_GUIDE.md
+!DEDICATED_SERVER_SETUP.md
 
 # Claude Code development tools
 .claude/

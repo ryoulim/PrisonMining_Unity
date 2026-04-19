@@ -102,6 +102,9 @@ namespace PrisonMining.Units
 
         private void Update()
         {
+            // AI는 서버/호스트에서만 돌림. 리모트 클라는 NetworkTransform으로 위치만 복제.
+            if (!PrisonMining.Network.NetAuthority.IsServerOrOffline) return;
+
             switch (_state)
             {
                 case State.Idle:
@@ -134,6 +137,7 @@ namespace PrisonMining.Units
 
         private void FixedUpdate()
         {
+            if (!PrisonMining.Network.NetAuthority.IsServerOrOffline) return;
             if (_state == State.MovingToRock && _targetRock != null)
                 PhysicsMove(_targetRock.transform.position);
         }

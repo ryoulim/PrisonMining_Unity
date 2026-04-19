@@ -5,6 +5,7 @@ using DG.Tweening;
 using Cysharp.Threading.Tasks;
 using PrisonMining.Core;
 using PrisonMining.MapObjects;
+using PrisonMining.Network;
 
 namespace PrisonMining.Units
 {
@@ -90,11 +91,14 @@ namespace PrisonMining.Units
         private void Start()
         {
             _animator = GetComponentInChildren<Animator>();
-            BehaviorLoopAsync(this.GetCancellationTokenOnDestroy()).Forget();
+            // 서버/호스트에서만 AI 루프 실행. 클라이언트는 물리 복제만 받음.
+            if (NetAuthority.IsServerOrOffline)
+                BehaviorLoopAsync(this.GetCancellationTokenOnDestroy()).Forget();
         }
 
         private void FixedUpdate()
         {
+            if (!NetAuthority.IsServerOrOffline) return;
             if (_isWalking && _moveTarget.HasValue)
                 PhysicsMove(_moveTarget.Value);
         }

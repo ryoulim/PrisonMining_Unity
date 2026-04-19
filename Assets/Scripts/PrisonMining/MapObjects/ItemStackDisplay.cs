@@ -180,15 +180,41 @@ namespace PrisonMining.MapObjects
 
             int top  = _stack.Count - 1;
             var item = _stack[top];
+            Vector3 worldPos = item != null ? item.transform.position : transform.position;
             _stack.RemoveAt(top);
             if (IsSpawned && IsServer) _replicatedCount.Value = _stack.Count;
 
             if (item == null) return false;
 
+            // 원격 클라에서 "고스트 비행" 애니메이션 재생 (서버는 아래 target.Add로 real 아이템이 감)
+            if (IsSpawned && IsServer)
+                GhostFlyClientRpc(new NetworkBehaviourReference(target), worldPos, dur);
+
             item.transform.SetParent(null, worldPositionStays: true);
             item.transform.DOKill();
             target.Add(item, onComplete: onArrival, flyDurationOverride: dur);
             return true;
+        }
+
+        /// <summary>
+        /// 서버에서 브로드캐스트. 원격 클라는 "풀에서 임시 아이템 꺼내 → target까지 비행 → 풀 반환" 하는
+        /// 순수 비주얼 오버레이 재생. 실제 스택 카운트는 NetworkVariable 복제가 따로 처리합니다.
+        /// </summary>
+        [ClientRpc]
+        private void GhostFlyClientRpc(NetworkBehaviourReference targetRef, Vector3 fromWorldPos, float duration)
+        {
+            if (IsServer) return;  // 서버는 이미 실제 MoveTo로 비행을 실행함
+            if (!targetRef.TryGet(out ItemStackDisplay target)) return;
+
+            var item = ObjectPoolManager.Instance?.Get(_poolKey, fromWorldPos, Quaternion.identity);
+            if (item == null) return;
+
+            item.transform.DOMove(target.transform.position, duration)
+                .SetEase(Ease.Linear)
+                .OnComplete(() =>
+                {
+                    if (item != null) ObjectPoolManager.Instance?.Return(item);
+                });
         }
 
         // ─────────────────────────────────────────

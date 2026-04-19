@@ -1,6 +1,7 @@
 using System;
 using UnityEngine;
 using UnityEngine.Events;
+using Unity.Netcode;
 using PrisonMining.Player;
 using PrisonMining.Core;
 using PrisonMining.Network;
@@ -9,19 +10,17 @@ using DG.Tweening;
 namespace PrisonMining.MapObjects
 {
     /// <summary>
-    /// SolidCanvasZone과 함께 사용하는 구매 처리 컴포넌트.
-    /// 플레이어가 Zone 안에 머무르는 동안 틱마다 돈 메쉬 1개를 MoneyStack에서 꺼내 Zone으로 날립니다.
-    /// 틱 간격은 PlayerMoneyStack의 speedScaleCoeff에 의해 자동 가속됩니다.
+    /// 구매 처리 컴포넌트 (네트워크 동기화).
     ///
-    /// 리워드 연결 방법:
-    ///   1. 같은 오브젝트에 ToolUpgradeZoneReward / AutoMinerZoneReward 컴포넌트 추가
-    ///   2. onPurchaseComplete 이벤트에 해당 컴포넌트의 Execute() 메서드를 드래그 연결
+    /// [학습 포인트 — NetworkVariable 진행률 + 완료 ClientRpc]
+    /// ─ 서버만 _paidAmount(NetworkVariable) 를 증가시킴
+    /// ─ 모든 클라가 OnValueChanged로 진행률 표시 갱신
+    /// ─ 완료 시점에 CompleteClientRpc로 스케일 아웃 + 콜백을 모든 클라에 동시 재생
     /// </summary>
     [RequireComponent(typeof(SolidCanvasZone))]
-    public class PurchaseZone : MonoBehaviour
+    public class PurchaseZone : NetworkBehaviour
     {
         [Header("구매 조건")]
-        [Tooltip("구매 비용. 0이면 무료 진입.")]
         public long purchaseCost = 0;
 
         [Header("이벤트")]
@@ -29,29 +28,28 @@ namespace PrisonMining.MapObjects
         public UnityEvent onPurchaseComplete;
 
         [Header("사라짐 애니메이션")]
-        [Tooltip("스케일 축소 후 비활성화까지 걸리는 시간(초).")]
         public float disappearDuration = 0.4f;
 
         [Header("지불 연출")]
-        [Tooltip("기본 틱 간격 (초). PlayerMoneyStack의 speedScaleCoeff에 의해 자동 가속됩니다.\n" +
-                 "실제 간격 = baseTickInterval / (1 + MoneyStack개수 × speedScaleCoeff)")]
         [SerializeField] private float _baseTickInterval = 0.125f;
 
-        /// <summary>구매 완료 여부.</summary>
-        public bool IsPurchased { get; private set; }
+        // ── 네트워크 복제 상태 (서버만 쓰기) ────────────────
+        private readonly NetworkVariable<long> _netPaidAmount =
+            new(0, NetworkVariableReadPermission.Everyone, NetworkVariableWritePermission.Server);
+        private readonly NetworkVariable<bool> _netIsPurchased =
+            new(false, NetworkVariableReadPermission.Everyone, NetworkVariableWritePermission.Server);
 
-        /// <summary>구매 완료 시 발행되는 C# 이벤트. (즉시 발행)</summary>
+        public bool IsPurchased => _netIsPurchased.Value;
+
+        /// <summary>서버에서만 발화.</summary>
         public event Action OnPurchased;
-
-        /// <summary>사라짐 애니메이션 완료 후 발행되는 C# 이벤트. ZoneProgressionManager 등에서 구독합니다.</summary>
+        /// <summary>모든 클라에서 완료 애니메이션 종료 시 발화.</summary>
         public event Action OnDisappeared;
 
         private TriggerProxy    _trigger;
         private ItemCounter     _itemCounter;
-        private BackpackDisplay _backpackCache;
-        private long  _paidAmount;
         private float _tickTimer;
-        private bool  _playerInside;
+        private PlayerController _playerInside;
 
         private void Awake()
         {
@@ -67,9 +65,8 @@ namespace PrisonMining.MapObjects
                 _trigger.OnExit  += HandleExit;
             }
 
-            _paidAmount   = 0;
-            _tickTimer    = 0f;
-            _playerInside = false;
+            _tickTimer = 0f;
+            _playerInside = null;
             if (_itemCounter != null)
             {
                 _itemCounter.gameObject.SetActive(true);
@@ -79,11 +76,20 @@ namespace PrisonMining.MapObjects
 
         private void OnDisable()
         {
-            _playerInside = false;
+            _playerInside = null;
         }
 
-        private void OnDestroy()
+        public override void OnNetworkSpawn()
         {
+            _netPaidAmount.OnValueChanged += OnPaidAmountReplicated;
+            // 접속 시 현재 진행률 즉시 반영
+            UpdateLocalProgress(_netPaidAmount.Value);
+        }
+
+        public override void OnNetworkDespawn()
+        {
+            _netPaidAmount.OnValueChanged -= OnPaidAmountReplicated;
+
             if (_trigger != null)
             {
                 _trigger.OnEnter -= HandleEnter;
@@ -91,35 +97,40 @@ namespace PrisonMining.MapObjects
             }
         }
 
+        private void OnPaidAmountReplicated(long prev, long curr) => UpdateLocalProgress(curr);
+
+        private void UpdateLocalProgress(long paidAmount)
+        {
+            if (_itemCounter != null && purchaseCost > 0)
+                _itemCounter.SetProgress(paidAmount / (float)purchaseCost);
+        }
+
         private void Update()
         {
-            // [NGO] 구매 로직은 호스트(또는 싱글)에서만. 클라이언트는 트리거만 로컬로 반응.
             if (!NetAuthority.IsServerOrOffline) return;
-            if (!_playerInside || IsPurchased || purchaseCost <= 0) return;
+            if (_playerInside == null || _netIsPurchased.Value || purchaseCost <= 0) return;
 
-            var moneyStack   = GetMoneyStack();
+            var moneyStack = GetMoneyStack(_playerInside);
             float tickInterval = moneyStack != null
                 ? moneyStack.GetScaledDuration(_baseTickInterval)
                 : _baseTickInterval;
 
             _tickTimer += Time.deltaTime;
-            while (_tickTimer >= tickInterval && !IsPurchased)
+            while (_tickTimer >= tickInterval && !_netIsPurchased.Value)
             {
                 _tickTimer -= tickInterval;
-                ProcessPayTick(moneyStack);
+                ProcessPayTick(moneyStack, _playerInside);
             }
         }
 
-        private void ProcessPayTick(ItemStackDisplay moneyStack)
+        private void ProcessPayTick(ItemStackDisplay moneyStack, PlayerController player)
         {
-            long remaining = purchaseCost - _paidAmount;
+            long remaining = purchaseCost - _netPaidAmount.Value;
             if (remaining <= 0) return;
 
-            var inv = PlayerInventory.Instance;
+            var inv = player != null ? player.GetComponent<PlayerInventory>() : null;
             if (inv == null || inv.Money <= 0) return;
 
-            // 비주얼 먼저: MoneyStack에서 1개 꺼내 Zone으로 비행
-            // → inv.SpendMoney(1) 이후 SyncStack의 delta=0이 되어 중복 Remove 방지
             if (moneyStack != null && moneyStack.StackCount > 0)
             {
                 moneyStack.Remove(flyTarget: transform);
@@ -128,32 +139,32 @@ namespace PrisonMining.MapObjects
 
             if (!inv.SpendMoney(1L)) return;
 
-            _paidAmount += 1;
+            if (IsServer) _netPaidAmount.Value = _netPaidAmount.Value + 1;
 
-            // 진행도 업데이트 (텍스트는 그대로 유지)
-            _itemCounter?.SetProgress(_paidAmount / (float)purchaseCost);
-
-            if (_paidAmount >= purchaseCost)
+            if (_netPaidAmount.Value >= purchaseCost)
                 CompletePurchase();
         }
 
-        private ItemStackDisplay GetMoneyStack()
+        private ItemStackDisplay GetMoneyStack(PlayerController player)
         {
-            if (_backpackCache == null)
-            {
-                var player = PlayerController.Instance;
-                if (player == null) return null;
-                _backpackCache = player.GetComponent<BackpackDisplay>();
-            }
-            return _backpackCache != null ? _backpackCache.MoneyStack : null;
+            if (player == null) return null;
+            var backpack = player.GetComponent<BackpackDisplay>();
+            return backpack != null ? backpack.MoneyStack : null;
         }
 
         private void CompletePurchase()
         {
-            IsPurchased = true;
-            onPurchaseComplete.Invoke();
+            if (!IsServer) return;
+            _netIsPurchased.Value = true;
+            onPurchaseComplete.Invoke();   // 서버에서 실제 리워드 실행
             OnPurchased?.Invoke();
 
+            CompleteAnimationClientRpc();
+        }
+
+        [ClientRpc]
+        private void CompleteAnimationClientRpc()
+        {
             PlayPurchaseEffect();
 
             transform.DOScale(Vector3.zero, disappearDuration)
@@ -187,16 +198,22 @@ namespace PrisonMining.MapObjects
 
         private void HandleEnter(Collider other)
         {
-            if (IsPurchased || purchaseCost <= 0) return;
+            if (!NetAuthority.IsServerOrOffline) return;
+            if (_netIsPurchased.Value || purchaseCost <= 0) return;
             if (!other.CompareTag("Player")) return;
-            _playerInside = true;
+            _playerInside = other.GetComponentInParent<PlayerController>();
         }
 
         private void HandleExit(Collider other)
         {
+            if (!NetAuthority.IsServerOrOffline) return;
             if (!other.CompareTag("Player")) return;
-            _playerInside = false;
-            _tickTimer    = 0f;
+            var p = other.GetComponentInParent<PlayerController>();
+            if (p != null && p == _playerInside)
+            {
+                _playerInside = null;
+                _tickTimer    = 0f;
+            }
         }
     }
 }
